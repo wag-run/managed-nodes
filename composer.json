@@ -1,0 +1,28 @@
+{
+    "name": "wag-run/managed-nodes",
+    "description": "GitHub and Google nodes for wag.run, maintained by the wag.run project.",
+    "type": "wag-node-package",
+    "license": "AGPL-3.0-only",
+    "keywords": [
+        "wag.run",
+        "github",
+        "google-sheets",
+        "workflow"
+    ],
+    "require": {
+        "php": "^8.4"
+    },
+    "autoload": {
+        "psr-4": {
+            "WagRun\\ManagedNodes\\": "src/"
+        }
+    },
+    "extra": {
+        "laravel": {
+            "providers": [
+                "WagRun\\ManagedNodes\\GitHub\\GitHubNodes",
+                "WagRun\\ManagedNodes\\Google\\GoogleNodes"
+            ]
+        }
+    }
+}
