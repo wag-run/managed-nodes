@@ -5,7 +5,6 @@ namespace WagRun\ManagedNodes\Tests;
 use App\Enums\WorkspaceRole;
 use App\Models\Credential;
 use App\Models\Execution;
-use App\Models\Organization;
 use App\Models\User;
 use App\Models\Workflow;
 use App\Models\WorkflowTrigger;
@@ -30,9 +29,6 @@ class GitHubTriggersTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
-
-        // Approved packages are disabled until an organization enables them.
-        Organization::creating(fn (Organization $organization) => $organization->enabled_node_packages = ['wag-run/managed-nodes/github', 'wag-run/managed-nodes/google']);
 
         Http::preventStrayRequests();
         $this->workspace = Workspace::factory()->create();
