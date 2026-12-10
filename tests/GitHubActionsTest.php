@@ -5,7 +5,6 @@ namespace WagRun\ManagedNodes\Tests;
 use App\Enums\StepStatus;
 use App\Models\Credential;
 use App\Models\ExecutionStep;
-use App\Models\Organization;
 use App\Models\Workspace;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
@@ -22,9 +21,6 @@ class GitHubActionsTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
-
-        // Approved packages are disabled until an organization enables them.
-        Organization::creating(fn (Organization $organization) => $organization->enabled_node_packages = ['wag-run/managed-nodes/github', 'wag-run/managed-nodes/google']);
 
         Http::preventStrayRequests();
         $this->workspace = Workspace::factory()->create();

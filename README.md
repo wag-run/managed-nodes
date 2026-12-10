@@ -1,6 +1,6 @@
 # Managed nodes for wag.run
 
-GitHub and Google nodes for [wag.run](https://github.com/wag-run/wag-run), maintained by the wag.run project. They ship with wag.run as an approved package, in two groups that an admin enables separately on **Org settings → Third-party nodes**:
+GitHub and Google nodes for [wag.run](https://github.com/wag-run/wag-run), maintained by the wag.run project. They ship with wag.run as an approved package, in two groups, and are on for every organization:
 
 | Group | Triggers | Actions | Credential types |
 |---|---|---|---|

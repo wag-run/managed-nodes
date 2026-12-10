@@ -4,7 +4,6 @@ namespace WagRun\ManagedNodes\Tests;
 
 use App\Enums\WorkspaceRole;
 use App\Models\Credential;
-use App\Models\Organization;
 use App\Models\User;
 use App\Models\Workspace;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -14,14 +13,6 @@ use Tests\TestCase;
 class GitHubCredentialsTest extends TestCase
 {
     use RefreshDatabase;
-
-    protected function setUp(): void
-    {
-        parent::setUp();
-
-        // Approved packages are disabled until an organization enables them.
-        Organization::creating(fn (Organization $organization) => $organization->enabled_node_packages = ['wag-run/managed-nodes/github', 'wag-run/managed-nodes/google']);
-    }
 
     public function test_a_github_app_takes_a_long_private_key_in_a_text_area_and_a_numeric_installation_id(): void
     {
