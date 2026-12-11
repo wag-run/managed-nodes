@@ -20,7 +20,7 @@ return [
         'description' => 'A GitHub personal access token. The GitHub nodes act as the person who made it.',
         'label' => 'GitHub personal access token',
         'token' => 'Token',
-        'token_help' => 'A fine-grained token with read and write access to Contents, Issues, Actions, and Webhooks, or a classic token with the repo and admin:repo_hook scopes.',
+        'token_help' => 'A fine-grained token with read and write access to Contents, Issues, Pull requests, Actions, and Webhooks, or a classic token with the repo and admin:repo_hook scopes.',
     ],
     'google' => [
         'description' => 'A Google account, connected through OAuth, for the Google Sheets nodes and HTTP calls to Google APIs.',
