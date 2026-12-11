@@ -402,4 +402,235 @@ class GitHubTriggersTest extends TestCase
         $this->expectException(ValidationException::class);
         app(Workflows::class)->publish($workflow);
     }
+
+    /**
+     * @param  array<string, mixed>  $overrides
+     * @return array<string, mixed>
+     */
+    private function issue(int $number, array $overrides = []): array
+    {
+        return [
+            'number' => $number,
+            'title' => "Issue {$number}",
+            'body' => 'It broke.',
+            'html_url' => "https://github.com/acme/app/issues/{$number}",
+            'user' => ['login' => 'ada'],
+            'labels' => [['name' => 'bug'], ['name' => 'Help Wanted']],
+            'state' => 'open',
+            'created_at' => '2026-01-02T03:04:05Z',
+            ...$overrides,
+        ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $overrides
+     * @return array<string, mixed>
+     */
+    private function pullRequest(int $number, array $overrides = []): array
+    {
+        return [
+            ...$this->issue($number, ['html_url' => "https://github.com/acme/app/pull/{$number}", 'title' => "PR {$number}"]),
+            'draft' => false,
+            'head' => ['ref' => 'feature'],
+            'base' => ['ref' => 'main'],
+            'merged_at' => null,
+            ...$overrides,
+        ];
+    }
+
+    public function test_new_issue_polling_ignores_pull_requests_and_starts_a_run_per_new_issue(): void
+    {
+        $this->publish('github.new_issue', ['poll_minutes' => 5]);
+        $existing = $this->issue(1);
+        $pull = $this->issue(3, ['pull_request' => ['url' => 'x']]);
+        Http::fake(['api.github.com/repos/acme/app/issues*' => Http::sequence()
+            ->push([$existing])
+            ->push([$pull, $this->issue(2, ['state' => 'closed']), $existing])]);
+
+        $this->poll();
+        $this->assertSame(0, Execution::count(), 'the first poll only records what exists');
+
+        $this->poll();
+
+        $this->assertSame([[
+            'number' => 2,
+            'title' => 'Issue 2',
+            'body' => 'It broke.',
+            'url' => 'https://github.com/acme/app/issues/2',
+            'author' => 'ada',
+            'labels' => ['bug', 'Help Wanted'],
+            'state' => 'closed',
+            'created_at' => '2026-01-02T03:04:05Z',
+            'repository' => 'acme/app',
+        ]], Execution::pluck('input')->all());
+        Http::assertSent(fn (Request $request) => str_contains($request->url(), '/issues?') && $request['state'] === 'all' && $request['sort'] === 'created');
+    }
+
+    public function test_new_issue_webhook_subscribes_to_issues_and_starts_runs_for_opened_issues_only(): void
+    {
+        Http::fake(['api.github.com/repos/acme/app/hooks' => Http::response(['id' => 77], 201)]);
+        $trigger = $this->publish('github.new_issue', ['listen' => 'webhook'])->triggers()->sole();
+        Http::assertSent(fn (Request $request) => $request->method() === 'POST' && $request['events'] === ['issues']);
+
+        $this->deliver($trigger, 'issues', ['action' => 'closed', 'issue' => $this->issue(4)])->assertAccepted();
+        $this->deliver($trigger, 'issues', ['action' => 'opened', 'issue' => $this->issue(5, ['pull_request' => ['url' => 'x']])])->assertAccepted();
+        $this->deliver($trigger, 'pull_request', ['action' => 'opened', 'pull_request' => $this->pullRequest(6)])->assertAccepted();
+        $this->deliver($trigger, 'issues', ['action' => 'opened', 'issue' => $this->issue(7)])->assertAccepted();
+
+        $this->assertSame([7], Execution::pluck('input')->pluck('number')->all());
+        $this->assertSame('ada', Execution::sole()->input['author']);
+    }
+
+    public function test_new_pull_request_polling_starts_a_run_per_new_pull_request(): void
+    {
+        $this->publish('github.new_pull_request', ['poll_minutes' => 5]);
+        $existing = $this->pullRequest(1);
+        Http::fake(['api.github.com/repos/acme/app/pulls*' => Http::sequence()
+            ->push([$existing])
+            ->push([$this->pullRequest(2, ['draft' => true]), $existing])]);
+
+        $this->poll();
+        $this->poll();
+
+        $this->assertSame([[
+            'number' => 2,
+            'title' => 'PR 2',
+            'body' => 'It broke.',
+            'url' => 'https://github.com/acme/app/pull/2',
+            'author' => 'ada',
+            'labels' => ['bug', 'Help Wanted'],
+            'state' => 'open',
+            'created_at' => '2026-01-02T03:04:05Z',
+            'draft' => true,
+            'head_branch' => 'feature',
+            'base_branch' => 'main',
+            'repository' => 'acme/app',
+        ]], Execution::pluck('input')->all());
+    }
+
+    public function test_new_pull_request_webhook_starts_runs_for_opened_pull_requests_only(): void
+    {
+        Http::fake(['api.github.com/repos/acme/app/hooks' => Http::response(['id' => 77], 201)]);
+        $trigger = $this->publish('github.new_pull_request', ['listen' => 'webhook'])->triggers()->sole();
+        Http::assertSent(fn (Request $request) => $request->method() === 'POST' && $request['events'] === ['pull_request']);
+
+        $this->deliver($trigger, 'pull_request', ['action' => 'synchronize', 'pull_request' => $this->pullRequest(8)])->assertAccepted();
+        $this->deliver($trigger, 'pull_request', ['action' => 'opened', 'pull_request' => $this->pullRequest(9)])->assertAccepted();
+
+        $this->assertSame([9], Execution::pluck('input')->pluck('number')->all());
+        $this->assertSame(['feature', 'main', false], [Execution::sole()->input['head_branch'], Execution::sole()->input['base_branch'], Execution::sole()->input['draft']]);
+    }
+
+    public function test_pull_request_merged_polling_ignores_pull_requests_closed_without_merging_and_finds_who_merged(): void
+    {
+        $this->publish('github.pull_request_merged', ['poll_minutes' => 5]);
+        $merged = fn (int $number) => $this->pullRequest($number, ['state' => 'closed', 'merged_at' => '2026-02-03T04:05:06Z']);
+        $lists = [[$merged(10)], [$this->pullRequest(11, ['state' => 'closed']), $merged(12), $merged(10)]];
+        Http::fake(['api.github.com/repos/acme/app/pulls*' => function (Request $request) use (&$lists) {
+            return str_ends_with($request->url(), '/pulls/12')
+                ? Http::response(['merged_by' => ['login' => 'grace']])
+                : Http::response(array_shift($lists));
+        }]);
+
+        $this->poll();
+        $this->poll();
+
+        $run = Execution::sole()->input;
+        $this->assertSame(12, $run['number']);
+        $this->assertSame('closed', $run['state']);
+        $this->assertSame('2026-02-03T04:05:06Z', $run['merged_at']);
+        $this->assertSame('grace', $run['merged_by']);
+        $this->assertSame('main', $run['base_branch']);
+        Http::assertSent(fn (Request $request) => str_contains($request->url(), '/pulls?') && $request['state'] === 'closed' && $request['sort'] === 'updated');
+    }
+
+    public function test_pull_request_merged_webhook_ignores_pull_requests_closed_without_merging(): void
+    {
+        Http::fake(['api.github.com/repos/acme/app/hooks' => Http::response(['id' => 77], 201)]);
+        $trigger = $this->publish('github.pull_request_merged', ['listen' => 'webhook'])->triggers()->sole();
+        Http::assertSent(fn (Request $request) => $request->method() === 'POST' && $request['events'] === ['pull_request']);
+
+        $this->deliver($trigger, 'pull_request', ['action' => 'closed', 'pull_request' => $this->pullRequest(13, ['state' => 'closed', 'merged' => false, 'merged_at' => null])])->assertAccepted();
+        $this->deliver($trigger, 'pull_request', ['action' => 'opened', 'pull_request' => $this->pullRequest(14, ['merged' => false])])->assertAccepted();
+        $this->deliver($trigger, 'pull_request', ['action' => 'closed', 'pull_request' => $this->pullRequest(15, ['state' => 'closed', 'merged' => true, 'merged_at' => '2026-02-03T04:05:06Z', 'merged_by' => ['login' => 'grace']])])->assertAccepted();
+
+        $run = Execution::sole()->input;
+        $this->assertSame(15, $run['number']);
+        $this->assertSame('grace', $run['merged_by']);
+        $this->assertSame('2026-02-03T04:05:06Z', $run['merged_at']);
+    }
+
+    /**
+     * @param  array<string, mixed>  $overrides
+     * @return array<string, mixed>
+     */
+    private function labelEvent(int $id, string $label, array $overrides = []): array
+    {
+        return [
+            'id' => $id,
+            'event' => 'labeled',
+            'actor' => ['login' => 'grace'],
+            'label' => ['name' => $label],
+            'issue' => $this->issue(20 + $id),
+            ...$overrides,
+        ];
+    }
+
+    public function test_label_added_polling_reads_issue_events_for_added_labels_and_tells_issues_from_pull_requests(): void
+    {
+        $this->publish('github.label_added', ['poll_minutes' => 5]);
+        Http::fake(['api.github.com/repos/acme/app/issues/events*' => Http::sequence()
+            ->push([$this->labelEvent(1, 'bug')])
+            ->push([
+                $this->labelEvent(4, 'bug', ['issue' => $this->pullRequest(40, ['pull_request' => ['url' => 'x']])]),
+                $this->labelEvent(3, 'bug', ['event' => 'unlabeled']),
+                $this->labelEvent(2, 'bug'),
+                $this->labelEvent(1, 'bug'),
+            ])]);
+
+        $this->poll();
+        $this->poll();
+
+        $this->assertSame([
+            ['label' => 'bug', 'item_type' => 'issue', 'number' => 22],
+            ['label' => 'bug', 'item_type' => 'pull_request', 'number' => 40],
+        ], Execution::orderBy('id')->get()->map(fn (Execution $run) => collect($run->input)->only(['label', 'item_type', 'number'])->all())->all());
+        $first = Execution::orderBy('id')->first()->input;
+        $this->assertSame('Issue 22', $first['title']);
+        $this->assertSame('https://github.com/acme/app/issues/22', $first['url']);
+        $this->assertSame(['bug', 'Help Wanted'], $first['labels']);
+        $this->assertSame('grace', $first['labeled_by']);
+        $this->assertSame('acme/app', $first['repository']);
+    }
+
+    public function test_label_added_filter_matches_one_label_ignoring_case(): void
+    {
+        $this->publish('github.label_added', ['poll_minutes' => 5, 'label' => 'urgent']);
+        Http::fake(['api.github.com/repos/acme/app/issues/events*' => Http::sequence()
+            ->push([])
+            ->push([$this->labelEvent(3, 'URGENT'), $this->labelEvent(2, 'bug')])]);
+
+        $this->poll();
+        $this->poll();
+
+        $this->assertSame(['URGENT'], Execution::pluck('input')->pluck('label')->all());
+    }
+
+    public function test_label_added_webhook_subscribes_to_issues_and_pull_requests_and_filters_by_label(): void
+    {
+        Http::fake(['api.github.com/repos/acme/app/hooks' => Http::response(['id' => 77], 201)]);
+        $trigger = $this->publish('github.label_added', ['listen' => 'webhook', 'label' => 'Urgent'])->triggers()->sole();
+        Http::assertSent(fn (Request $request) => $request->method() === 'POST' && $request['events'] === ['issues', 'pull_request']);
+
+        $this->deliver($trigger, 'issues', ['action' => 'labeled', 'label' => ['name' => 'bug'], 'issue' => $this->issue(30)])->assertAccepted();
+        $this->deliver($trigger, 'issues', ['action' => 'unlabeled', 'label' => ['name' => 'urgent'], 'issue' => $this->issue(31)])->assertAccepted();
+        $this->deliver($trigger, 'issues', ['action' => 'labeled', 'label' => ['name' => 'urgent'], 'sender' => ['login' => 'grace'], 'issue' => $this->issue(32)])->assertAccepted();
+        $this->deliver($trigger, 'pull_request', ['action' => 'labeled', 'label' => ['name' => 'URGENT'], 'pull_request' => $this->pullRequest(33)])->assertAccepted();
+
+        $runs = Execution::orderBy('id')->get()->map(fn (Execution $run) => collect($run->input)->only(['label', 'item_type', 'number', 'labeled_by'])->all())->all();
+        $this->assertSame([
+            ['label' => 'urgent', 'item_type' => 'issue', 'number' => 32, 'labeled_by' => 'grace'],
+            ['label' => 'URGENT', 'item_type' => 'pull_request', 'number' => 33, 'labeled_by' => null],
+        ], $runs);
+    }
 }
