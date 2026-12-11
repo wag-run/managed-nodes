@@ -4,7 +4,7 @@ GitHub and Google nodes for [wag.run](https://github.com/wag-run/wag-run), maint
 
 | Group | Triggers | Actions | Credential types |
 |---|---|---|---|
-| GitHub | New tag, New release, Actions run failed | Create issue, Comment on issue or PR, Create release, Run Actions workflow | GitHub, GitHub personal access token, GitHub App |
+| GitHub | New tag, New release, Actions run failed, New issue, New pull request, Pull request merged, Label added | Create issue, Comment on issue or PR, Create release, Run Actions workflow | GitHub, GitHub personal access token, GitHub App |
 | Google | New row in sheet | Read rows from sheet, Add row to sheet, Update row in sheet | Google |
 
 To connect GitHub and Google accounts in one click, an administrator sets up the install's OAuth apps: see [Connecting GitHub and Google](https://github.com/wag-run/wag-run/blob/main/docs/self-hosting.md#connecting-github-and-google).
@@ -43,13 +43,13 @@ Outputs: `workflow` and `ref`.
 
 ### Triggers
 
-Three triggers start a workflow on a GitHub repository's events: **New tag**, **New release**, and **Actions run failed**. They're under **Triggers › Other apps › GitHub** in the palette. Each needs a **GitHub connection** that can see the repository: a GitHub account, which you can connect right from the node with **Connect GitHub** (see [Connecting an account](https://github.com/wag-run/wag-run/blob/main/docs/workspaces.md#connecting-an-account)), or a personal access token or GitHub App (see [Other ways to connect GitHub](#other-ways-to-connect-github)), and the **Repository**, as `owner/name`.
+Seven triggers start a workflow on a GitHub repository's events: **New tag**, **New release**, **Actions run failed**, **New issue**, **New pull request**, **Pull request merged**, and **Label added**. They're under **Triggers › Other apps › GitHub** in the palette. Each needs a **GitHub connection** that can see the repository: a GitHub account, which you can connect right from the node with **Connect GitHub** (see [Connecting an account](https://github.com/wag-run/wag-run/blob/main/docs/workspaces.md#connecting-an-account)), or a personal access token or GitHub App (see [Other ways to connect GitHub](#other-ways-to-connect-github)), and the **Repository**, as `owner/name`.
 
 #### Polling or a webhook
 
 **Find out about new events by** decides how wag.run hears about them:
 
-- **Checking every few minutes** (the default): wag.run asks GitHub what's new every **Check every (minutes)**, 5 by default. It works even when GitHub can't reach your install. The first check after publishing only notes what already exists, so publishing doesn't start runs for old tags or releases.
+- **Checking every few minutes** (the default): wag.run asks GitHub what's new every **Check every (minutes)**, 5 by default. It works even when GitHub can't reach your install. The first check after publishing only notes what already exists, so publishing doesn't start runs for old tags, releases, issues, or pull requests.
 - **A webhook on the repository**: when you publish, wag.run adds a webhook to the repository, and GitHub sends each event as it happens. GitHub must be able to reach your install's `APP_URL`, and the connected account needs admin access to the repository. Changing the trigger, unpublishing it, or deleting the workflow removes the webhook.
 
 Once the workflow is published, select a GitHub trigger to see in the [settings panel](https://github.com/wag-run/wag-run/blob/main/docs/editor.md#configuring-a-node) when it last checked or whether its webhook is registered, and what's wrong if it isn't working. Runs it starts show **Another app** as their trigger.
@@ -93,6 +93,62 @@ Fires when a GitHub Actions run fails. Set **Actions workflow** (its name, such 
 | `trigger.url` | The run on GitHub |
 | `trigger.repository` | `owner/name` |
 
+#### New issue
+
+Fires when an issue is opened. Pull requests don't count, though GitHub lists them with the issues. Polling looks at the newest 50 issues, so an issue opened and then closed between two checks still starts a run.
+
+| Placeholder | What it holds |
+|---|---|
+| `trigger.number` | The issue's number |
+| `trigger.title`, `trigger.body` | The issue's title and description |
+| `trigger.url` | The issue on GitHub |
+| `trigger.author` | Who opened it |
+| `trigger.labels` | The names of its labels, as a list |
+| `trigger.state` | `open` or `closed` |
+| `trigger.created_at` | When it was opened |
+| `trigger.repository` | `owner/name` |
+
+#### New pull request
+
+Fires when a pull request is opened. Polling looks at the newest 50 pull requests.
+
+| Placeholder | What it holds |
+|---|---|
+| `trigger.number` | The pull request's number |
+| `trigger.title`, `trigger.body` | The pull request's title and description |
+| `trigger.url` | The pull request on GitHub |
+| `trigger.author` | Who opened it |
+| `trigger.labels` | The names of its labels, as a list |
+| `trigger.state` | `open` or `closed` |
+| `trigger.draft` | Whether it's a draft |
+| `trigger.head_branch`, `trigger.base_branch` | The branch with the changes, and the branch they merge into |
+| `trigger.created_at` | When it was opened |
+| `trigger.repository` | `owner/name` |
+
+#### Pull request merged
+
+Fires when a pull request is merged. A pull request closed without merging doesn't count. It gives the same placeholders as [New pull request](#new-pull-request), plus:
+
+| Placeholder | What it holds |
+|---|---|
+| `trigger.merged_at` | When it was merged |
+| `trigger.merged_by` | Who merged it |
+
+Polling looks at the 50 most recently updated closed pull requests, and asks GitHub once for each new merged one to find who merged it.
+
+#### Label added
+
+Fires when a label is added to an issue or a pull request. Set **Label** to only hear about one label, such as `urgent`, ignoring case. Leave it empty for any label. Polling reads the repository's issue events, so it hears about the newest 100 events at each check.
+
+| Placeholder | What it holds |
+|---|---|
+| `trigger.label` | The label that was added |
+| `trigger.item_type` | `issue` or `pull_request` |
+| `trigger.number`, `trigger.title`, `trigger.url` | The issue or pull request |
+| `trigger.labels` | The names of all its labels now, as a list |
+| `trigger.labeled_by` | Who added the label |
+| `trigger.repository` | `owner/name` |
+
 A workflow that a GitHub trigger starts, and that changes the same repository, can start itself again, for example by creating a tag. Each workflow can start only so many [runs a minute](https://github.com/wag-run/wag-run/blob/main/docs/runs.md#runs-per-minute), but check that its actions can't fire its own trigger.
 
 ### Other ways to connect GitHub
@@ -106,7 +162,7 @@ Every GitHub node takes any of three kinds of GitHub setting, listed together un
 #### Using a GitHub App
 
 1. Create the app under your organization's **Settings → Developer settings → GitHub Apps → New GitHub App** (or under your own account's developer settings). Turn off **Webhook → Active**: wag.run doesn't need the app's own webhook.
-2. Under **Repository permissions**, give it what the workflows need: **Contents**, **Issues**, and **Pull requests** (read and write) for the actions, **Actions** (read and write) to run and watch Actions workflows, and **Webhooks** (read and write) for GitHub triggers that register a webhook.
+2. Under **Repository permissions**, give it what the workflows need: **Contents**, **Issues**, and **Pull requests** (read and write) for the actions and the issue and pull request triggers, **Actions** (read and write) to run and watch Actions workflows, and **Webhooks** (read and write) for GitHub triggers that register a webhook.
 3. Create the app. On its settings page, copy the **App ID** (or the **Client ID**, which works too), and under **Private keys** choose **Generate a private key**. Your browser downloads a `.pem` file.
 4. Choose **Install App**, install it on your account or organization, and pick the repositories. The installation's settings page address ends in its **Installation ID**, such as `12345678` in `github.com/organizations/acme/settings/installations/12345678`.
 5. In wag.run, choose **Add credential → GitHub App**, enter the App ID and installation ID, and paste the whole `.pem` file, including its `BEGIN` and `END` lines, into **Private key**.
