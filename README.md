@@ -5,7 +5,7 @@ GitHub and Google nodes for [wag.run](https://github.com/wag-run/wag-run), maint
 | Group | Triggers | Actions | Credential types |
 |---|---|---|---|
 | GitHub | New tag, New release, Actions run failed, New issue, New pull request, Pull request merged, Label added | Create issue, Comment on issue or PR, Create release, Run Actions workflow | GitHub, GitHub personal access token, GitHub App |
-| Google | New row in sheet | Read rows from sheet, Add row to sheet, Update row in sheet | Google |
+| Google | New row in sheet | Read rows from sheet, Add row to sheet, Update row in sheet, Send email | Google |
 
 To connect GitHub and Google accounts in one click, an administrator sets up the install's OAuth apps: see [Connecting GitHub and Google](https://github.com/wag-run/wag-run/blob/main/docs/self-hosting.md#connecting-github-and-google).
 
@@ -175,7 +175,7 @@ If you delete a credential, workflows that use it fail until it's replaced.
 
 ## Google
 
-These nodes work with a sheet of a Google Sheets spreadsheet, as a connected Google account. Connect one right from the node with **Connect Google** (see [Connecting an account](https://github.com/wag-run/wag-run/blob/main/docs/workspaces.md#connecting-an-account)). Each has these settings:
+These nodes work with a sheet of a Google Sheets spreadsheet, or send email through Gmail, as a connected Google account. Connect one right from the node with **Connect Google** (see [Connecting an account](https://github.com/wag-run/wag-run/blob/main/docs/workspaces.md#connecting-an-account)). Each Sheets node has these settings:
 
 | Setting | What it does |
 |---|---|
@@ -230,6 +230,33 @@ Changes cells in one row of the sheet, such as writing a status back to the row 
 **New values** pairs a column with the value to put in it, such as `Status` and `sent`. Columns left out keep their values. Values are entered as if typed.
 
 Outputs: `rows`, how many rows changed, and `row_numbers`.
+
+#### Send email
+
+Sends an email from the connected Google account through Gmail, so it comes from that account's address and is kept in its Sent folder. It has no spreadsheet or sheet. Its settings are like the core [Send email](https://github.com/wag-run/wag-run/blob/main/docs/actions.md#send-email)'s:
+
+| Setting | What it does |
+|---|---|
+| **Google account** | The connected Google account to send from |
+| **To** | Required. Separate several addresses with commas. An address can have a name, such as `Ada Lovelace <ada@example.com>`. |
+| **CC**, **BCC**, and **Reply to** | Optional, written the same way as **To**. Other recipients don't see the BCC addresses. |
+| **Subject** | Required |
+| **Format** | **Plain text** or **HTML**, for the body |
+| **Body** | Required |
+| **Attachments** | One placeholder for a file or an array of files, such as `{{ nodes.fetch.output.file }}` |
+
+Names and subjects in any language are sent as written. A line break in an address or the subject fails the step before anything is sent, so data from a run can't add recipients or headers.
+
+Outputs: `id`, the Gmail message's ID, and `thread_id`, the ID of its conversation.
+
+Sending needs the `https://www.googleapis.com/auth/gmail.send` scope, which the Google connection asks for along with the Sheets scope. An administrator sets this up once, in the Google Cloud project of the install's OAuth client:
+
+1. Under **APIs & Services → Library**, enable the **Gmail API**.
+2. Under **Google Auth Platform → Data access** (or **OAuth consent screen → Scopes**), add the `https://www.googleapis.com/auth/gmail.send` scope.
+
+Google treats `gmail.send` as a sensitive scope. An app whose audience is **External** needs Google's verification once it's published to production, before people other than its test users can connect. An **Internal** app, only for your Google Workspace organization, doesn't.
+
+A Google account connected before the scope was added can't send email until it's reconnected, and the step fails saying so. Reconnect it from the workspace's **Credentials** page and allow sending email at Google. Its Sheets nodes keep working in the meantime.
 
 ### Triggers
 
