@@ -23,7 +23,7 @@ return [
         'token_help' => 'A fine-grained token with read and write access to Contents, Issues, Pull requests, Actions, and Webhooks, or a classic token with the repo and admin:repo_hook scopes.',
     ],
     'google' => [
-        'description' => 'A Google account, connected through OAuth, for the Google Sheets and Gmail nodes and HTTP calls to Google APIs.',
+        'description' => 'A Google account, connected through OAuth, for the Google Sheets nodes, sending email with Gmail from the Send email node, and HTTP calls to Google APIs.',
         'label' => 'Google',
     ],
 ];

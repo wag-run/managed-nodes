@@ -2,8 +2,12 @@
 
 namespace WagRun\ManagedNodes\Google;
 
+use App\Credentials\MailSender;
 use App\Credentials\OAuthCredentialType;
+use App\Models\Credential;
 use Illuminate\Support\Facades\Http;
+use Symfony\Component\Mailer\Transport\TransportInterface;
+use Symfony\Component\Mime\Address;
 
 /**
  * A Google account connected through the install's Google OAuth client, set
@@ -11,8 +15,11 @@ use Illuminate\Support\Facades\Http;
  * access, so the connection keeps working after the hour an access token
  * lasts. An account connected before a scope was added here doesn't have
  * it until it's reconnected.
+ *
+ * The core Send email node can send through it, with Gmail, from the
+ * account's address.
  */
-class GoogleOAuth extends OAuthCredentialType
+class GoogleOAuth extends OAuthCredentialType implements MailSender
 {
     public function key(): string
     {
@@ -79,5 +86,17 @@ class GoogleOAuth extends OAuthCredentialType
         $response = Http::withToken($accessToken)->acceptJson()->get('https://openidconnect.googleapis.com/v1/userinfo');
 
         return $response->successful() ? $response->json('email') : null;
+    }
+
+    public function mailTransport(Credential $credential): TransportInterface
+    {
+        return new GmailTransport($credential);
+    }
+
+    public function mailFrom(Credential $credential): ?Address
+    {
+        $account = $credential->config['account'] ?? null;
+
+        return is_string($account) && filter_var($account, FILTER_VALIDATE_EMAIL) ? new Address($account) : null;
     }
 }

@@ -5,8 +5,8 @@ namespace WagRun\ManagedNodes\Google;
 use App\Engine\NodePackage;
 
 /**
- * The Google Sheets trigger and actions, the Gmail action, and the Google
- * account they use.
+ * The Google Sheets trigger and actions, and the Google account they use,
+ * which the core Send email node can also send through with Gmail.
  */
 class GoogleNodes extends NodePackage
 {
@@ -37,7 +37,6 @@ class GoogleNodes extends NodePackage
             ReadSheetRows::class,
             AppendSheetRow::class,
             UpdateSheetRow::class,
-            SendEmail::class,
         ];
     }
 
