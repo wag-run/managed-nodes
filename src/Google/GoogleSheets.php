@@ -3,6 +3,7 @@
 namespace WagRun\ManagedNodes\Google;
 
 use App\Engine\Definitions\Field;
+use App\Models\Credential;
 use App\Models\Workspace;
 use App\Services\OAuthConnections;
 use Illuminate\Http\Client\ConnectionException;
@@ -35,18 +36,26 @@ class GoogleSheets
     public static function inputs(bool $templated = true): array
     {
         return [
-            new Field('credential', __('managed-nodes::nodes.google_sheets.google_account'), Field::CREDENTIAL, required: true, credentialTypes: [self::CREDENTIAL_TYPE], description: __('managed-nodes::nodes.google_sheets.connect_one_under_authentication')),
+            self::accountField(),
             new Field('spreadsheet', __('managed-nodes::nodes.google_sheets.spreadsheet'), Field::TEXT, required: true, templated: $templated, description: __('managed-nodes::nodes.google_sheets.spreadsheet_help')),
             new Field('sheet', __('managed-nodes::nodes.google_sheets.sheet'), Field::TEXT, required: true, default: 'Sheet1', templated: $templated),
         ];
     }
 
     /**
-     * A request to the Sheets API as the workspace's connected Google account.
-     *
-     * @throws RuntimeException when the account isn't there or its token can't be refreshed
+     * The field for the connected Google account a Google node acts as.
      */
-    public static function request(Workspace $workspace, mixed $credentialId): PendingRequest
+    public static function accountField(): Field
+    {
+        return new Field('credential', __('managed-nodes::nodes.google_sheets.google_account'), Field::CREDENTIAL, required: true, credentialTypes: [self::CREDENTIAL_TYPE], description: __('managed-nodes::nodes.google_sheets.connect_one_under_authentication'));
+    }
+
+    /**
+     * The workspace's connected Google account a node chose.
+     *
+     * @throws RuntimeException when the account isn't there
+     */
+    public static function credential(Workspace $workspace, mixed $credentialId): Credential
     {
         $credential = is_string($credentialId) && Str::isUuid($credentialId)
             ? $workspace->credentials()->whereKey($credentialId)->first()
@@ -56,7 +65,27 @@ class GoogleSheets
             throw new RuntimeException(__('managed-nodes::nodes.google_sheets.connection_not_found'));
         }
 
-        return Http::baseUrl(self::API)
+        return $credential;
+    }
+
+    /**
+     * A request to the Sheets API as the workspace's connected Google account.
+     *
+     * @throws RuntimeException when the account isn't there or its token can't be refreshed
+     */
+    public static function request(Workspace $workspace, mixed $credentialId): PendingRequest
+    {
+        return self::client(self::credential($workspace, $credentialId), self::API);
+    }
+
+    /**
+     * A request to the Google API at $api as a connected Google account.
+     *
+     * @throws RuntimeException when its token can't be refreshed
+     */
+    public static function client(Credential $credential, string $api): PendingRequest
+    {
+        return Http::baseUrl($api)
             ->withToken(app(OAuthConnections::class)->accessToken($credential))
             ->acceptJson()
             ->timeout(30);
