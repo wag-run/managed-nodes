@@ -283,6 +283,18 @@ class GitHubAndGoogleConnectionsTest extends TestCase
             ->assertSessionHas('oauth_error', 'The GitHub app isn\'t set up on this install yet. An administrator needs to set GITHUB_CLIENT_ID, GITHUB_CLIENT_SECRET in the environment.');
     }
 
+    public function test_connecting_or_reconnecting_google_asks_to_use_sheets_and_send_email(): void
+    {
+        config(['services.google' => ['client_id' => 'g-client', 'client_secret' => 'g-secret']]);
+        $credential = Credential::factory()->for($this->workspace)->oauth('google', ['scopes' => 'openid email https://www.googleapis.com/auth/spreadsheets'])->create(['description' => 'Google (ada@example.com)']);
+
+        $query = $this->connect($credential);
+
+        $this->assertSame('https://accounts.google.com/o/oauth2/v2/auth', $query['url']);
+        $this->assertSame('openid email https://www.googleapis.com/auth/spreadsheets https://www.googleapis.com/auth/gmail.send', $query['scope']);
+        $this->assertSame(['offline', 'consent'], [$query['access_type'], $query['prompt']]);
+    }
+
     public function test_editors_cannot_connect_settings(): void
     {
         $editor = User::factory()->memberOf($this->workspace, WorkspaceRole::Editor)->create();

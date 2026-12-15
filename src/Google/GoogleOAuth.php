@@ -9,7 +9,8 @@ use Illuminate\Support\Facades\Http;
  * A Google account connected through the install's Google OAuth client, set
  * up with GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET. It asks for offline
  * access, so the connection keeps working after the hour an access token
- * lasts.
+ * lasts. An account connected before a scope was added here doesn't have
+ * it until it's reconnected.
  */
 class GoogleOAuth extends OAuthCredentialType
 {
@@ -60,7 +61,7 @@ class GoogleOAuth extends OAuthCredentialType
 
     public function scopes(array $config): array
     {
-        return ['openid', 'email', 'https://www.googleapis.com/auth/spreadsheets'];
+        return ['openid', 'email', 'https://www.googleapis.com/auth/spreadsheets', Gmail::SCOPE];
     }
 
     public function authorizeParameters(): array
