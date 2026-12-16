@@ -42,6 +42,17 @@ class GitHubCredentialsTest extends TestCase
         $this->assertSame('Deploy app (org)', $credential->description);
     }
 
+    public function test_a_github_connection_labels_its_own_client_secret(): void
+    {
+        $workspace = Workspace::factory()->create();
+        $admin = User::factory()->memberOf($workspace, WorkspaceRole::Admin)->create();
+
+        $this->actingAs($admin)
+            ->get(route('workspaces.credentials', $workspace))
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('types.github.fields', fn ($fields) => collect($fields)->firstWhere('name', 'client_secret')['label'] === __('common.client_secret')));
+    }
+
     public function test_the_list_leaves_out_optional_fields_that_are_empty(): void
     {
         $workspace = Workspace::factory()->create();

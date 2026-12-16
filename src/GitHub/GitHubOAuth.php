@@ -46,7 +46,7 @@ class GitHubOAuth extends OAuthCredentialType
     {
         return [
             CredentialField::text('client_id', __('common.client_id'), required: false, help: __('managed-nodes::credentials.github.client_id_help')),
-            CredentialField::secret('client_secret', __('credentials.oauth2.client_secret'), required: false),
+            CredentialField::secret('client_secret', __('common.client_secret'), required: false),
         ];
     }
 
