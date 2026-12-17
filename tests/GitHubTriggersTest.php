@@ -16,7 +16,7 @@ use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\URL;
 use Illuminate\Testing\TestResponse;
 use Illuminate\Validation\ValidationException;
-use Livewire\Livewire;
+use Inertia\Testing\AssertableInertia as Assert;
 use Tests\Concerns\RunsWorkflows;
 use Tests\TestCase;
 
@@ -195,9 +195,9 @@ class GitHubTriggersTest extends TestCase
         $this->assertSame('GitHub answered 404: Not Found', $workflow->triggers()->sole()->state['error']);
 
         $user = User::factory()->memberOf($this->workspace, WorkspaceRole::Editor)->create();
-        Livewire::actingAs($user)->test('pages::workflows.edit', ['workspace' => $this->workspace, 'workflow' => $workflow])
-            ->call('selectNode', 'on')
-            ->assertSee('Not working: GitHub answered 404: Not Found');
+        $this->actingAs($user)
+            ->get(route('workspaces.workflows.edit', [$this->workspace, $workflow, 'node' => 'on']))
+            ->assertInertia(fn (Assert $page) => $page->where('inspector.trigger', ['kind' => 'event', 'error' => true, 'text' => 'Not working: GitHub answered 404: Not Found']));
     }
 
     public function test_a_webhook_trigger_registers_a_hook_and_starts_runs_for_matching_deliveries(): void

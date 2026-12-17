@@ -12,14 +12,15 @@ use App\Support\HostResolver;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
-use Livewire\Features\SupportTesting\Testable;
-use Livewire\Livewire;
+use Illuminate\Testing\TestResponse;
+use Inertia\Testing\AssertableInertia as Assert;
+use Tests\Concerns\EditsWorkflows;
 use Tests\Concerns\RunsWorkflows;
 use Tests\TestCase;
 
 class GitHubAndGoogleConnectionsTest extends TestCase
 {
-    use RefreshDatabase, RunsWorkflows;
+    use EditsWorkflows, RefreshDatabase, RunsWorkflows;
 
     private Workspace $workspace;
 
@@ -58,9 +59,35 @@ class GitHubAndGoogleConnectionsTest extends TestCase
         )]);
     }
 
-    private function editor(Workflow $workflow, ?User $user = null): Testable
+    /**
+     * The node's account field as the editor shows it, opening the editor
+     * on that node as $user.
+     *
+     * @return array<string, mixed>
+     */
+    private function accountField(Workflow $workflow, string $node, ?User $user = null): array
     {
-        return Livewire::actingAs($user ?? $this->admin)->test('pages::workflows.edit', ['workspace' => $this->workspace, 'workflow' => $workflow]);
+        $this->openEditor($user ?? $this->admin, $workflow, $node)->assertOk();
+
+        return collect($this->editorProps($workflow, 'inspector.fields'))->firstWhere('name', 'credential');
+    }
+
+    /**
+     * Connect an account from the node's account field, as its connect
+     * button does.
+     */
+    private function connectFromNode(Workflow $workflow, string $node): TestResponse
+    {
+        return $this->post($this->editorRoute('nodes.connect-account', $workflow, ['node' => $node]), ['field' => 'credential'], ['X-Inertia' => 'true']);
+    }
+
+    /**
+     * Where an Inertia visit was sent to leave the app for, such as a
+     * provider's consent page.
+     */
+    private function leftFor(TestResponse $response): string
+    {
+        return (string) $response->assertStatus(409)->headers->get('X-Inertia-Location');
     }
 
     /**
@@ -77,12 +104,9 @@ class GitHubAndGoogleConnectionsTest extends TestCase
     {
         $workflow = $this->issueWorkflow();
 
-        $location = $this->editor($workflow)
-            ->call('selectNode', 'issue')
-            ->assertSee('data-test="connect-account"', false)
-            ->assertSee('Connect GitHub')
-            ->call('connectAccount', 'credential')
-            ->effects['redirect'];
+        $this->assertSame(['state' => 'connect', 'text' => 'Connect GitHub'], $this->accountField($workflow, 'issue')['account']);
+
+        $location = $this->leftFor($this->connectFromNode($workflow, 'issue'));
 
         $query = $this->authorizeQuery($location);
         $this->assertSame('https://github.com/login/oauth/authorize', $query['url']);
@@ -114,18 +138,21 @@ class GitHubAndGoogleConnectionsTest extends TestCase
         $this->assertSame($credential->id, $workflow->refresh()->draft()->node('issue')->config['credential']);
         $this->assertSame(['credential.created', 'credential.connected'], AuditLog::query()->orderBy('id')->pluck('action')->all());
 
-        $this->withSession(['editor_select_node' => 'issue', 'oauth_status' => 'GitHub (octocat) is connected.']);
-        $this->editor($workflow)
-            ->assertSet('selected', 'issue')
-            ->assertSet('form.credential', $credential->id)
-            ->assertSee('Connect another GitHub account')
-            ->assertSee('data-test="connection-result"', false);
+        $this->actingAs($this->admin)->withoutHeader('referer')->get($this->editorUrl($workflow))->assertRedirect($this->editorUrl($workflow, 'issue'));
+        $this->get($this->editorUrl($workflow, 'issue'))
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('selected', 'issue')
+                ->where('inspector.form.credential', $credential->id)
+                ->where('inspector.fields', fn ($fields) => collect($fields)->firstWhere('name', 'credential')['account']['text'] === 'Connect another GitHub account')
+                ->where('connectionResult', ['variant' => 'success', 'text' => 'GitHub (octocat) is connected.']));
     }
 
     public function test_a_second_account_with_the_same_name_gets_its_own_description(): void
     {
         Credential::factory()->for($this->workspace)->oauth('github')->create(['description' => 'GitHub (octocat)']);
-        $location = $this->editor($this->issueWorkflow())->call('selectNode', 'issue')->call('connectAccount', 'credential')->effects['redirect'];
+        $workflow = $this->issueWorkflow();
+        $this->openEditor($this->admin, $workflow, 'issue');
+        $location = $this->leftFor($this->connectFromNode($workflow, 'issue'));
         Http::fake([
             'github.com/login/oauth/access_token' => Http::response(['access_token' => 'gho_two']),
             'api.github.com/user' => Http::response(['login' => 'octocat']),
@@ -140,12 +167,10 @@ class GitHubAndGoogleConnectionsTest extends TestCase
     {
         $editor = User::factory()->memberOf($this->workspace, WorkspaceRole::Editor)->create();
 
-        $this->editor($this->issueWorkflow(), $editor)
-            ->call('selectNode', 'issue')
-            ->assertDontSee('data-test="connect-account"', false)
-            ->assertSee('Ask a workspace admin to connect a GitHub account.')
-            ->call('connectAccount', 'credential')
-            ->assertForbidden();
+        $workflow = $this->issueWorkflow();
+
+        $this->assertSame(['state' => 'ask_admin', 'text' => 'Ask a workspace admin to connect a GitHub account.'], $this->accountField($workflow, 'issue', $editor)['account']);
+        $this->connectFromNode($workflow, 'issue')->assertForbidden();
     }
 
     public function test_without_the_install_app_a_github_node_points_to_credentials_and_a_google_node_says_what_to_set(): void
@@ -157,32 +182,34 @@ class GitHubAndGoogleConnectionsTest extends TestCase
             ['start->sheet'],
         )]);
 
-        $this->editor($this->issueWorkflow())
-            ->call('selectNode', 'issue')
-            ->assertDontSee('data-test="connect-account"', false)
-            ->assertDontSee('data-test="oauth-not-set-up"', false)
-            ->call('connectAccount', 'credential')
-            ->assertNotFound();
+        $issue = $this->issueWorkflow();
+
+        $this->assertNull($this->accountField($issue, 'issue')['account'], 'neither a connect button nor a note that it is not set up');
+        $this->connectFromNode($issue, 'issue')->assertNotFound();
 
         Credential::query()->delete();
-        $this->editor($this->issueWorkflow())->call('selectNode', 'issue')->assertSee('Add one under Credentials first.');
+        $this->assertSame(['state' => 'add_first', 'text' => 'Add one under Credentials first.'], $this->accountField($this->issueWorkflow(), 'issue')['account']);
 
-        $this->editor($sheet)
-            ->call('selectNode', 'sheet')
-            ->assertSee('Connecting Google isn\'t set up on this install yet. Set GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET in the environment first.');
+        $this->assertSame(
+            ['state' => 'not_set_up', 'text' => 'Connecting Google isn\'t set up on this install yet. Set GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET in the environment first.'],
+            $this->accountField($sheet, 'sheet')['account'],
+        );
     }
 
     public function test_the_add_authentication_form_connects_github_instead_of_asking_for_details(): void
     {
-        $page = Livewire::actingAs($this->admin)->test('pages::workspaces.credentials', ['workspace' => $this->workspace])
-            ->call('create')
-            ->set('type', 'github')
-            ->assertSee('data-test="connect-account"', false)
-            ->assertDontSee('placeholder="github_api"', false);
+        $this->actingAs($this->admin)
+            ->get(route('workspaces.credentials', $this->workspace))
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('types.github.connectsWithoutDetails', true)
+                ->where('types.github.isConfigured', true)
+                ->where('connectUrl', route('workspaces.credentials.connect-new', $this->workspace)));
 
-        $location = $page->call('connect')->effects['redirect'];
+        $location = $this->leftFor($this->post(route('workspaces.credentials.connect-new', $this->workspace), ['type' => 'github'], ['X-Inertia' => 'true']));
         $this->assertSame('https://github.com/login/oauth/authorize', $this->authorizeQuery($location)['url']);
-        $page->call('save')->assertHasErrors(['type' => 'in']);
+        $this->from(route('workspaces.credentials', $this->workspace))
+            ->post(route('workspaces.credentials.store', $this->workspace), ['type' => 'github', 'description' => 'Release bot', 'config' => []])
+            ->assertSessionHasErrors(['type']);
         $this->assertSame(0, Credential::count());
 
         Http::fake([
@@ -201,20 +228,18 @@ class GitHubAndGoogleConnectionsTest extends TestCase
     {
         config(['services.github' => ['client_id' => null, 'client_secret' => null]]);
 
-        $page = Livewire::actingAs($this->admin)->test('pages::workspaces.credentials', ['workspace' => $this->workspace])
-            ->call('create')
-            ->set('type', 'github')
-            ->assertDontSee('data-test="connect-account"', false)
-            ->assertSee(route('integrations.oauth.callback', 'github'))
-            ->set('description', 'Release bot')
-            ->call('save')
-            ->assertHasErrors(['config.client_id' => 'required', 'config.client_secret' => 'required'])
-            ->set('config.client_id', 'Iv1.own')
-            ->set('config.client_secret', 'own-secret')
-            ->call('save');
+        $this->actingAs($this->admin)
+            ->get(route('workspaces.credentials', $this->workspace))
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('types.github.connectsWithoutDetails', false)
+                ->where('types.github.callbackUrl', route('integrations.oauth.callback', 'github')));
+
+        $this->from(route('workspaces.credentials', $this->workspace));
+        $this->post(route('workspaces.credentials.store', $this->workspace), ['type' => 'github', 'description' => 'Release bot', 'config' => []])->assertSessionHasErrors(['config.client_id', 'config.client_secret']);
+        $saved = $this->post(route('workspaces.credentials.store', $this->workspace), ['type' => 'github', 'description' => 'Release bot', 'config' => ['client_id' => 'Iv1.own', 'client_secret' => 'own-secret']], ['X-Inertia' => 'true']);
 
         $credential = Credential::sole();
-        $page->assertRedirect(route('workspaces.credentials.connect', [$this->workspace, $credential]));
+        $this->assertSame(route('workspaces.credentials.connect', [$this->workspace, $credential]), $this->leftFor($saved));
         $query = $this->connect($credential);
         $this->assertSame('Iv1.own', $query['client_id']);
 
@@ -243,12 +268,10 @@ class GitHubAndGoogleConnectionsTest extends TestCase
         Credential::factory()->for($this->workspace)->create(['description' => 'Deploy app', 'type' => 'github_app', 'config' => ['app_id' => '1', 'installation_id' => '2', 'private_key' => 'k']]);
         Credential::factory()->for($this->workspace)->httpBasic()->create(['description' => 'Intranet']);
 
-        $this->editor($this->issueWorkflow())
-            ->call('selectNode', 'issue')
-            ->assertSee('Bot token')
-            ->assertSee('Deploy app')
-            ->assertDontSee('Intranet')
-            ->assertSee('Connect another GitHub account');
+        $field = $this->accountField($this->issueWorkflow(), 'issue');
+
+        $this->assertSame(['Bot token', 'Deploy app'], collect($field['options'])->pluck(1)->all());
+        $this->assertSame(['state' => 'connect', 'text' => 'Connect another GitHub account'], $field['account']);
     }
 
     public function test_a_callback_from_another_attempt_or_a_declined_consent_is_refused(): void
@@ -307,13 +330,17 @@ class GitHubAndGoogleConnectionsTest extends TestCase
     {
         $credential = Credential::factory()->for($this->workspace)->oauth('github')->create(['id' => $this->settingId('github'), 'description' => 'github']);
 
-        Livewire::actingAs($this->admin)
-            ->test('pages::workspaces.credentials', ['workspace' => $this->workspace])
-            ->call('edit', $credential->id)
-            ->set('description', 'Release bot')
-            ->call('save')
-            ->assertHasNoErrors()
-            ->assertNoRedirect();
+        $editConfig = null;
+        $this->actingAs($this->admin)
+            ->get(route('workspaces.credentials', $this->workspace))
+            ->assertInertia(function (Assert $page) use (&$editConfig) {
+                $editConfig = $page->toArray()['props']['credentials'][0]['editConfig'];
+            });
+
+        $this->from(route('workspaces.credentials', $this->workspace))
+            ->put(route('workspaces.credentials.update', [$this->workspace, $credential->id]), ['type' => 'github', 'description' => 'Release bot', 'config' => $editConfig])
+            ->assertSessionHasNoErrors()
+            ->assertRedirect(route('workspaces.credentials', $this->workspace));
 
         $this->assertSame('gho_access', $credential->refresh()->config['access_token']);
         $this->assertSame('Release bot', $credential->description);
